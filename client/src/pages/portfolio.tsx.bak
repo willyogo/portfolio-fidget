@@ -1,0 +1,178 @@
+import { useEffect, useState } from "react";
+import { useRoute, useLocation } from "wouter";
+import { useWallet } from "@/hooks/use-wallet";
+import { useQuery } from "@tanstack/react-query";
+import { ZerionPortfolio } from "@/lib/zerion";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
+import PortfolioSummary from "@/components/portfolio-summary";
+import AssetsList from "@/components/assets-list";
+import { AlertCircle, ArrowLeft } from "lucide-react";
+import { isValidEthereumAddress } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+
+export default function Portfolio() {
+  const [, setLocation] = useLocation();
+  const [match, params] = useRoute<{ addresses?: string }>("/portfolio/:addresses?");
+  const { address: connectedAddress, isConnected, setAddressManually } = useWallet();
+  const [addressList, setAddressList] = useState<string[]>([]);
+  const [invalidAddressFound, setInvalidAddressFound] = useState(false);
+  
+  // Parse and validate addresses from URL
+  useEffect(() => {
+    if (match && params.addresses) {
+      // Split comma-separated addresses and trim
+      const addresses = params.addresses.split(',').map(addr => addr.trim());
+      
+      // Validate each address
+      const validAddresses = addresses.filter(addr => isValidEthereumAddress(addr));
+      
+      if (validAddresses.length === 0) {
+        // No valid addresses, redirect to home
+        setInvalidAddressFound(true);
+        return;
+      }
+      
+      if (validAddresses.length !== addresses.length) {
+        // Some addresses were invalid, update URL with only valid ones
+        const validAddressesStr = validAddresses.join(',');
+        if (validAddressesStr !== params.addresses) {
+          setLocation(`/portfolio/${validAddressesStr}`);
+          return;
+        }
+      }
+      
+      // All addresses are valid
+      setAddressList(validAddresses);
+      
+      // If there's only one address and it's not the connected one, set it manually
+      if (validAddresses.length === 1 && validAddresses[0] !== connectedAddress) {
+        setAddressManually(validAddresses[0]);
+      }
+    } else if (isConnected && connectedAddress && !params.addresses) {
+      // Use connected wallet address only if URL has no address
+      setAddressList([connectedAddress]);
+      setLocation(`/portfolio/${connectedAddress}`);
+    } else if (!params.addresses && !isConnected) {
+      // No address available and none in URL
+      setInvalidAddressFound(true);
+    }
+  }, [match, params, connectedAddress, isConnected, setLocation, setAddressManually]);
+
+  // If no valid addresses, redirect to home
+  useEffect(() => {
+    if (invalidAddressFound) {
+      setLocation("/");
+    }
+  }, [invalidAddressFound, setLocation]);
+
+  // Create a comma-separated string of all addresses for API calls
+  const addressesString = addressList.join(',');
+
+  // Fetch portfolio data from Zerion API
+  const {
+    data: portfolio,
+    isLoading,
+    isError,
+    error,
+    refetch
+  } = useQuery<ZerionPortfolio>({
+    queryKey: [`/api/portfolio/${addressesString}`],
+    enabled: addressList.length > 0,
+    refetchInterval: 60000, // Refresh every minute
+  });
+
+  // For displaying purposes - use the primary address or first one
+  const primaryAddress = addressList.length > 0 ? addressList[0] : null;
+
+  if (invalidAddressFound || addressList.length === 0) {
+    return null; // Will redirect to home
+  }
+
+  if (isError) {
+    console.error("Portfolio data error:", error);
+    return (
+      <div className="py-4">
+        <div className="flex items-center mb-4">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setLocation('/')}
+            className="mr-2"
+          >
+            <ArrowLeft className="h-4 w-4 mr-1" /> Back
+          </Button>
+        </div>
+        <Alert variant="destructive" className="mb-6">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>
+            Error loading portfolio data: {(error as Error).message}
+          </AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
+  
+  // Removed debug logging
+
+  return (
+    <div className="py-2">
+      {/* Removed multi-address banner */}
+
+      {isLoading ? (
+        <div className="space-y-4">
+          <div className="mb-2">
+            <div className="flex">
+              <Skeleton className="h-16 w-16 rounded-full mr-4" />
+              <div className="space-y-2">
+                <Skeleton className="h-6 w-32" />
+                <Skeleton className="h-4 w-24" />
+                <Skeleton className="h-8 w-36 mt-4" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+            </div>
+            <Skeleton className="h-32 w-full mt-4" />
+          </div>
+          <div>
+            <div className="p-4 border-b border-gray-200 dark:border-zinc-800">
+              <Skeleton className="h-8 w-32" />
+            </div>
+            <div className="divide-y divide-gray-200 dark:divide-zinc-800">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="p-4">
+                  <div className="flex items-center space-x-4">
+                    <Skeleton className="h-10 w-10 rounded-full" />
+                    <div className="space-y-2">
+                      <Skeleton className="h-4 w-24" />
+                      <Skeleton className="h-3 w-16" />
+                    </div>
+                    <div className="ml-auto space-y-2">
+                      <Skeleton className="h-4 w-20" />
+                      <Skeleton className="h-3 w-12" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : portfolio ? (
+        <>
+          <PortfolioSummary
+            totalValue={portfolio.total_value}
+            change24h={portfolio.total_value_change_24h}
+            addresses={addressList}
+          />
+          <AssetsList assets={portfolio.assets} />
+        </>
+      ) : (
+        <Alert className="mb-6">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>
+            No portfolio data available. The wallet{addressList.length > 1 ? 's' : ''} may be empty.
+          </AlertDescription>
+        </Alert>
+      )}
+    </div>
+  );
+}
